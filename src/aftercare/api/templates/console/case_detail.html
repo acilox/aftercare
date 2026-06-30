@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Aftercare — Case{% endblock %}
+{% block content %}
+<a href="/cases" class="muted">← cases</a>
+<h1>Case <span class="muted">{{ order.external_order_id if order else case.id }}</span>
+  {% if case.status == 'resolved' %}<span class="pill pill-ok">auto-resolved</span>
+  {% elif case.status == 'needs_review' %}<span class="pill pill-warn">needs review</span>{% endif %}
+</h1>
+
+<div class="split">
+  <!-- LEFT: customer-facing reply + thread -->
+  <section class="card">
+    <h3>Conversation</h3>
+    {% for m in messages %}
+      <div class="msg msg-{{ m.role }}"><span class="who">{{ m.role }}</span>{{ m.body }}</div>
+    {% endfor %}
+    {% if res %}
+    <h3 style="margin-top:1rem">Actions taken</h3>
+    <ul class="actions">
+      <li><b>{{ res.action }}</b></li>
+      {% for k, v in (res.detail or {}).items() %}<li>{{ k }}: <code>{{ v }}</code></li>{% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+
+  <!-- RIGHT: cited decision trail -->
+  <aside class="card sticky">
+    <h3>Decision trail</h3>
+    <div class="row"><span>Intent</span><b>{{ scope.get('intent','—') }}</b></div>
+    <div class="row"><span>Confidence</span><b>{{ '%.2f'|format(scope.get('confidence',0)) }}</b></div>
+
+    {% set pe = scope.get('policy_eval', {}) %}
+    {% if pe.get('cited_clause_ref') %}
+    <div class="cite">
+      <div class="cite-ref">Cited: {{ pe.get('cited_clause_ref') }}</div>
+      {% if clause %}<div class="cite-title">{{ clause.title }}</div><p class="cite-text">"{{ clause.text }}"</p>{% endif %}
+      <div class="muted">{{ pe.get('reason') }}</div>
+    </div>
+    {% endif %}
+
+    {% set os = scope.get('order_state', {}) %}
+    <div class="row"><span>Fulfillment</span><b>{{ os.get('fulfillment_state','—') }}</b></div>
+    {% if os.get('eta_pred') %}<div class="row"><span>ETA</span><b>{{ os.get('eta_pred') }}</b></div>{% endif %}
+    {% if os.get('days_since_last_scan') is not none %}<div class="row"><span>Days since scan</span><b>{{ os.get('days_since_last_scan') }}</b></div>{% endif %}
+    <div class="row"><span>Order value</span><b>{{ os.get('value',0) | money }}</b></div>
+
+    {% if res and res.refund_avoided_usd %}
+    <div class="row hl"><span>Refund avoided</span><b>{{ res.refund_avoided_usd | money }}</b></div>{% endif %}
+
+    {% if offer %}
+    <div class="offer">Save offer: {{ offer.offer_type }} {{ offer.value | money }}</div>{% endif %}
+
+    <div class="row"><span>Return-abuse</span>
+      <b>{% if signals %}<span class="pill pill-warn">flagged</span>{% else %}low{% endif %}</b></div>
+    {% for s in signals %}<div class="muted">• {{ s.signal }}</div>{% endfor %}
+
+    {% if case.escalation_reason %}<div class="esc">→ routed to human: {{ case.escalation_reason }}</div>{% endif %}
+  </aside>
+</div>
+{% endblock %}

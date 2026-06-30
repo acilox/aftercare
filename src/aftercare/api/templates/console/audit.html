@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Aftercare — Audit{% endblock %}
+{% block content %}
+<h1>Audit log
+  {% if chain_ok %}<span class="pill pill-ok">hash chain verified</span>
+  {% else %}<span class="pill pill-warn">chain broken</span>{% endif %}
+</h1>
+<table class="grid">
+  <thead><tr><th>When</th><th>Action</th><th>Actor</th><th>Detail</th><th>Hash</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td class="muted">{{ r.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+      <td>{{ r.action }}</td>
+      <td>{{ r.actor }}</td>
+      <td class="muted">{{ r.meta.get('reason','') }}</td>
+      <td class="mono">{{ r.hash[:12] }}…</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="muted">No audit rows yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

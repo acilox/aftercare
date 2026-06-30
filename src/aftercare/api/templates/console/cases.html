@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Aftercare — Cases{% endblock %}
+{% block content %}
+<h1>Cases</h1>
+<table class="grid">
+  <thead><tr><th>Order</th><th>Intent</th><th>Action</th><th>Status</th><th>Cite</th><th>Refund avoided</th><th>Conf.</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr onclick="window.location='/cases/{{ r.case.id }}'" style="cursor:pointer">
+      <td>{{ r.order.external_order_id if r.order else '—' }}</td>
+      <td><span class="pill pill-{{ r.case.intent }}">{{ r.case.intent or '—' }}</span></td>
+      <td>{{ r.res.action if r.res else '—' }}</td>
+      <td>
+        {% if r.case.status == 'resolved' %}<span class="pill pill-ok">resolved</span>
+        {% elif r.case.status == 'needs_review' %}<span class="pill pill-warn">review</span>
+        {% else %}<span class="pill">{{ r.case.status }}</span>{% endif %}
+      </td>
+      <td>{% if r.res and r.res.cited_clause_id %}cited{% else %}—{% endif %}</td>
+      <td>{{ (r.res.refund_avoided_usd if r.res else 0) | money }}</td>
+      <td>{{ '%.2f'|format(r.case.confidence or 0) }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="muted">No cases. Run <code>aftercare demo</code>.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

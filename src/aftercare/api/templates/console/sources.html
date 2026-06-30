@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Aftercare — Sources{% endblock %}
+{% block content %}
+<h1>Connectors</h1>
+<table class="grid">
+  <thead><tr><th>Provider</th><th>Kind</th><th>Mode</th><th>Note</th></tr></thead>
+  <tbody>
+  {% for a in adapters %}
+    <tr>
+      <td>{{ a.provider }}</td>
+      <td>{{ a.kind }}</td>
+      <td>{% if a.mode == 'mock' %}<span class="pill">mock</span>{% else %}<span class="pill pill-ok">live</span>{% endif %}</td>
+      <td class="muted">{{ a.note }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="muted">Live adapters validate config and wire real provider APIs per engagement, behind the same
+protocol the mock adapters satisfy. The demo runs entirely on mock connectors — zero outbound calls.</p>
+{% endblock %}

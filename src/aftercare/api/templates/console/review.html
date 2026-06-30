@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Aftercare — Review{% endblock %}
+{% block content %}
+<h1>Review queue <span class="muted">· human-gated</span></h1>
+<table class="grid">
+  <thead><tr><th>Case</th><th>Proposed</th><th>Reason</th><th></th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td><a href="/cases/{{ r.case.id }}">{{ r.case.id|string|truncate(8, true, '') }}</a></td>
+      <td>{{ r.res.action if r.res else '—' }}</td>
+      <td>{{ r.task.reason }}</td>
+      <td>
+        <form method="post" action="/review/{{ r.task.id }}/approve">
+          <button class="btn" type="submit">Approve</button>
+        </form>
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="4" class="muted">Queue empty — nothing awaiting a human.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

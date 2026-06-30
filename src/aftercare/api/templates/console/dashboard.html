@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Aftercare — Dashboard{% endblock %}
+{% block content %}
+{% if not tenant %}
+  <div class="card"><h2>No data yet</h2><p>Run <code>aftercare demo</code> to seed a synthetic store and resolve cases.</p></div>
+{% else %}
+<h1>Dashboard <span class="muted">· {{ tenant.name }}</span></h1>
+<div class="kpis">
+  <div class="kpi"><div class="kpi-v">{{ total }}</div><div class="kpi-l">cases</div></div>
+  <div class="kpi"><div class="kpi-v">{{ containment }}%</div><div class="kpi-l">auto-contained</div></div>
+  <div class="kpi"><div class="kpi-v">{{ wismo_share }}%</div><div class="kpi-l">WISMO share</div></div>
+  <div class="kpi"><div class="kpi-v">{{ refund_avoided | money }}</div><div class="kpi-l">refund avoided</div></div>
+  <div class="kpi"><div class="kpi-v">{{ review }}</div><div class="kpi-l">in review</div></div>
+  <div class="kpi"><div class="kpi-v">{{ abuse }}</div><div class="kpi-l">abuse flags</div></div>
+</div>
+<p class="muted">The agent resolves WISMO, returns, exchanges, and lost-parcel claims end-to-end — every
+decision cited to a policy clause and order fact, with a save-the-sale offer before any refund. Refunds
+over threshold and flagged cases route to <a href="/review">Review</a>.</p>
+{% endif %}
+{% endblock %}

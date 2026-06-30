@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Aftercare — Eval{% endblock %}
+{% block content %}
+<h1>Eval <span class="muted">· backtest over synthetic ground truth</span></h1>
+{% if not run %}
+  <div class="card"><p>No eval run yet. Run <code>aftercare eval</code>.</p></div>
+{% else %}
+<div class="kpis">
+  {% for k, v in run.metrics.items() %}
+  <div class="kpi"><div class="kpi-v">{{ v }}</div><div class="kpi-l">{{ k.replace('_',' ') }}</div></div>
+  {% endfor %}
+</div>
+<table class="grid">
+  <thead><tr><th>Case</th><th>intent ✓</th><th>action ✓</th><th>route ✓</th></tr></thead>
+  <tbody>
+  {% for c in cases %}
+    <tr>
+      <td>{{ c.case_ref }}</td>
+      <td>{{ '✓' if c.scores.get('intent_ok') else '✗' }}</td>
+      <td>{{ '✓' if c.scores.get('action_ok') else '✗' }}</td>
+      <td>{{ '✓' if c.scores.get('route_ok') else '✗' }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

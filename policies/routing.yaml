@@ -1,0 +1,27 @@
+# Aftercare routing policy (first-match-wins).
+# Mirrors the built-in DEFAULT_RULES; load into a tenant's PolicyVersion to override.
+rules:
+  - id: abuse-to-human
+    when: { abuse_flag: true }
+    route: hitl
+    reason: "return abuse flagged"
+
+  - id: escalations-to-human
+    when: { action: escalate }
+    route: hitl
+    reason: "policy exception / ineligible"
+
+  - id: big-refund-to-human
+    when: { action: refund, refund_above: 150 }
+    route: hitl
+    reason: "refund over auto-approve threshold"
+
+  - id: low-confidence-to-human
+    when: { confidence_below: 0.55 }
+    route: hitl
+    reason: "low confidence"
+
+  - id: default-auto
+    when: {}
+    route: auto
+    reason: "within policy — auto-resolved"
