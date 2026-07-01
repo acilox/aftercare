@@ -43,18 +43,25 @@ This repo is a reference implementation of an agent that resolves the queue:
 - **Save-the-sale before refund.** An exchange or store-credit offer (at a
   small uplift) is computed and surfaced before any cash refund, with the
   refund-avoided value tracked as a KPI.
-- **Return-abuse guardrail.** Customers over the returns-frequency threshold
-  are flagged and routed to a human regardless of intent.
+- **Return-abuse guardrail — a scored signal, not a counter.** A continuous
+  risk score blends absolute return **volume** with the return **rate** (returns
+  ÷ orders), so a loyal 40-order customer with 4 returns clears while a 4-order
+  customer with 3 returns is flagged — the case a raw count line gets backwards.
+  Crossing the score threshold routes to a human regardless of intent.
 - **Policy-gated autonomy.** A first-match-wins YAML routing policy decides
-  auto vs. human review: big refunds, escalations, low confidence, and abuse
-  flags all hold for a person.
+  auto vs. human review: big refunds (over a settings-driven threshold),
+  escalations, low confidence, and abuse flags all hold for a person. Every
+  refund / replacement / claim is gated on both the policy window (measured from
+  **delivery**) and the abuse score.
 - **Immutable audit.** Every action — agent or human — is written to a
   SHA-256 hash-chained log that detects any tampering with history.
 - **Eval harness.** A labeled synthetic corpus is the single source of truth
   for *both* the seed and the ground truth, so the demo and the backtest can
   never drift. `aftercare eval` reports intent accuracy, policy-decision
   correctness, route accuracy, containment, citation precision, and abuse
-  precision/recall.
+  precision/recall **over an adversarial population** — with the
+  **separation margin** between the weakest abuser and the strongest legitimate
+  customer and a **false-abuse-flag gate at 0**.
 - **Mock-first.** Every connector (Shopify / helpdesk / carrier) and the LLM
   default to deterministic mocks, so the whole thing runs end-to-end with
   **zero API keys and zero real store credentials.**
@@ -97,7 +104,9 @@ src/aftercare/
   security/       Fernet credential cipher, bcrypt passwords
   contracts/      CaseScope + OrderState, PolicyEval, ResolutionPlan,
                   SaveOfferPlan, RiskAssessment (the typed artifact)
-  providers/      intent classifier (mock-first; LLM behind USE_LLM)
+  providers/      intent classifier (mock-first, whole-word; LLM behind USE_LLM)
+  scoring.py      continuous return-abuse risk score (volume + rate)
+  mcp_server.py   optional Model Context Protocol server (read-only resolution tools)
   retrieval/      deterministic embeddings + hybrid retriever
                   (structured applicability → lexical + vector, RRF-fused)
   adapters/       Protocol bases + mock + live + registry:
@@ -111,7 +120,7 @@ src/aftercare/
   eval/           metrics + backtest harness
   api/            FastAPI console (dashboard, cases, Resolution View,
                   review, eval, sources, audit) + Jinja2 + HTMX
-  cli/            Typer CLI: version, db-init, demo, eval, serve, worker
+  cli/            Typer CLI: version, db-init, demo, eval, serve, worker, mcp
 
 policies/         routing.yaml (mirrors DEFAULT_RULES; per-tenant override)
 tests/            unit + integration (end-to-end resolve + route)
@@ -152,10 +161,11 @@ make demo
 ```
 
 This rebuilds a clean schema, seeds the `lumen` demo brand with a 6-clause
-return/warranty policy and 8 inbound cases, then resolves each one
-end-to-end and prints the result table (intent, action, route, cited clause,
-refund avoided, confidence). Re-running is reproducible by default; pass
-`--keep` to preserve existing data.
+return/warranty policy and 10 inbound cases — including a loyal high-volume
+customer who must **not** flag and a low-order serial returner who must — then
+resolves each one end-to-end and prints the result table (intent, action, route,
+cited clause, refund avoided, confidence). Re-running is reproducible by default;
+pass `--keep` to preserve existing data.
 
 ### 3) Backtest the agent
 
@@ -165,7 +175,8 @@ make eval
 
 Backtests the agent over the labeled synthetic corpus and prints metrics
 (intent accuracy, policy-decision correctness, route accuracy, containment,
-citation precision, abuse precision/recall), then lists any case that
+citation precision, abuse precision/recall with its false-flag count and
+separation margin), then lists any case that
 diverged from ground truth.
 
 ### 4) Explore the operator console
@@ -195,6 +206,7 @@ aftercare demo --keep          # seed/resolve without resetting the schema
 aftercare eval                 # backtest over labeled synthetic cases
 aftercare serve                # run the FastAPI operator console
 aftercare worker               # RQ worker (production async path)
+aftercare mcp                  # Model Context Protocol server (needs the [mcp] extra)
 ```
 
 ## Routing policy
@@ -261,12 +273,27 @@ make test                      # unit + integration
 
 Integration tests spin up a throwaway `aftercare_test` Postgres database
 (created if missing), reset to a clean schema each run, seed the synthetic
-corpus, and assert the full pipeline resolves and routes correctly. They
-skip automatically if Postgres is unreachable.
+corpus, and assert the full pipeline resolves and routes correctly — including
+that a HITL **approval actually executes** the proposed resolution and that the
+abuse channel holds recall 1.0 with zero false flags and a positive separation
+margin. They skip automatically if Postgres is unreachable.
 
 ## Design notes
 
-- **Structured applicability narrows *before* RRF.** Retrieval first filters
+- **Return abuse is a scored signal, not a counter.** The score blends absolute
+  return volume with the return *rate* (returns ÷ orders), so it ranks rather
+  than trips: a loyal high-volume customer clears while a low-order serial
+  returner is caught — the case a raw `return_count >= N` line gets backwards.
+  Routing flags on the score threshold, and the eval reports the **separation
+  margin** between the weakest true abuser and the strongest legitimate customer,
+  gating false flags at 0.
+- **Every action is gated on the policy window *and* the abuse score.** Refunds,
+  replacements, and carrier claims all check clause eligibility — measured from
+  **delivery**, not order placement — before executing; a late damaged report or
+  an out-of-window claim routes to a human instead of auto-acting.
+- **HITL approval executes.** Approving a queued case runs the proposed
+  resolution's adapter actions (refund / replacement / claim + reply) and marks
+  the resolution human-actioned — approval is a real action, not a status flag.
   policy clauses to those whose `applies_to` actually matches the item class
   and reason, then fuses lexical + vector ranks (reciprocal-rank fusion,
   k=60) over that candidate set. Without the structured pre-filter a damaged

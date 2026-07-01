@@ -113,6 +113,19 @@ def eval() -> None:  # noqa: A001 - command name
         table.add_row(k, f"{v}")
     console.print(table)
 
+    # Abuse detection is the margin channel: perfect recall, zero false flags, and
+    # a positive gap between the weakest abuser and the strongest legit customer.
+    if metrics["abuse_recall"] < 1.0:
+        console.print(f"[red]ABUSE RECALL MISS: {metrics['abuse_recall']}[/red]")
+    elif metrics["false_abuse_flags"]:
+        console.print(f"[red]FALSE ABUSE FLAGS: {metrics['false_abuse_flags']}[/red]")
+    else:
+        console.print(
+            f"[green]abuse recall 1.0 with 0 false flags — separation margin "
+            f"{metrics['abuse_separation_margin']}[/green] "
+            f"[dim](weakest abuser score − strongest legit-customer score)[/dim]"
+        )
+
     misses = [r["key"] for r in records if r["pred_route"] != r["gt_route"] or r["pred_action"] != r["gt_action"]]
     if misses:
         console.print(f"[yellow]cases differing from ground truth:[/yellow] {', '.join(misses)}")
@@ -133,6 +146,18 @@ def serve() -> None:
 def worker() -> None:
     """Run an RQ worker (production async path)."""
     console.print("[yellow]worker mode: production async path. The demo resolves inline via `aftercare demo`.[/yellow]")
+
+
+@app.command()
+def mcp() -> None:
+    """Expose the resolution engine over the Model Context Protocol (requires the [mcp] extra)."""
+    try:
+        from aftercare.mcp_server import mcp as server
+    except ModuleNotFoundError:
+        console.print(r"[red]MCP support is not installed.[/red] Install it with: pip install -e '.\[mcp]'")
+        raise typer.Exit(code=1) from None
+    console.print("[green]starting Aftercare MCP server[/green] (stdio) — tools: list_cases, get_case, check_abuse, …")
+    server.run()
 
 
 if __name__ == "__main__":

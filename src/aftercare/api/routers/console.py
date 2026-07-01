@@ -78,12 +78,28 @@ def dashboard(request: Request, session: Session = Depends(get_session)) -> HTML
             )
             or 0
         )
+        # Containment = cases the agent auto-resolved (actor "agent"), matching the
+        # eval's auto/total definition — HITL-approved cases (actor "human") don't
+        # count, so this dashboard number can't drift above what the backtest gates.
+        auto_contained = (
+            session.scalar(
+                select(func.count())
+                .select_from(Resolution)
+                .join(Case, Resolution.case_id == Case.id)
+                .where(
+                    Case.tenant_id == tenant.id,
+                    Case.status == CaseStatus.RESOLVED.value,
+                    Resolution.actor == "agent",
+                )
+            )
+            or 0
+        )
         ctx.update(
             total=total,
             resolved=resolved,
             review=review,
             wismo=wismo,
-            containment=round(100.0 * resolved / total, 1) if total else 0.0,
+            containment=round(100.0 * auto_contained / total, 1) if total else 0.0,
             wismo_share=round(100.0 * wismo / total, 1) if total else 0.0,
             refund_avoided=refund_avoided,
             abuse=abuse,
@@ -168,21 +184,24 @@ def review(request: Request, session: Session = Depends(get_session)) -> HTMLRes
 
 @router.post("/review/{task_id}/approve")
 def review_approve(task_id: uuid.UUID, session: Session = Depends(get_session)) -> RedirectResponse:
+    from aftercare.agent.runner import execute_approved
+
     task = session.get(ReviewTask, task_id)
     if task is not None and task.status == ReviewStatus.OPEN.value:
         task.status = ReviewStatus.APPROVED.value
         case = session.get(Case, task.case_id)
         if case is not None:
-            before = {"status": case.status}
-            case.status = CaseStatus.RESOLVED.value
+            # Actually run the proposed resolution's adapter actions — approval must
+            # issue the refund/replacement/claim, not merely flip a status flag.
+            refs = execute_approved(session, case.id)
             write_audit(
                 session,
                 tenant_id=case.tenant_id,
                 case_id=case.id,
                 action="review.approve",
                 actor="human",
-                before=before,
-                after={"status": case.status},
+                before={"status": CaseStatus.NEEDS_REVIEW.value},
+                after={"status": case.status, "refs": refs},
                 meta={"task_id": str(task_id)},
             )
         session.commit()

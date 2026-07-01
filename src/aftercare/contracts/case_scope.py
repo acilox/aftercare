@@ -22,6 +22,7 @@ class OrderState(BaseModel):
     tracking_number: str | None = None
     last_scan: str | None = None
     last_scan_at: str | None = None
+    delivered_at: str | None = None  # ISO ts of the delivered scan — the return window's clock start
     days_since_last_scan: int | None = None
     eta_pred: str | None = None
 

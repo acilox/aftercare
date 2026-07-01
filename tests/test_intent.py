@@ -16,6 +16,8 @@ from aftercare.providers.intent import classify_intent
         ("the item arrived broken and cracked", CaseIntent.DAMAGED),
         ("my package never arrived, it's lost", CaseIntent.CLAIM),
         ("hello, a general question", CaseIntent.OTHER),
+        # Whole-word: "returnable" must NOT trip the RETURN keyword "return".
+        ("is this jacket returnable?", CaseIntent.OTHER),
     ],
 )
 def test_classify_intent(text, expected):

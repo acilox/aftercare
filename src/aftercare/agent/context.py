@@ -40,7 +40,7 @@ class CaseContext:
         msg = session.scalars(
             select(CaseMessage)
             .where(CaseMessage.case_id == case_id, CaseMessage.role == "customer")
-            .order_by(CaseMessage.created_at)
+            .order_by(CaseMessage.created_at.desc())
         ).first()
         order = session.get(Order, case.order_id) if case.order_id else None
         tracking: list[TrackingEvent] = []

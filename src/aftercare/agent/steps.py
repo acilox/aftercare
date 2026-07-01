@@ -14,6 +14,7 @@ from aftercare.contracts.case_scope import OrderState, PolicyEval, ResolutionPla
 from aftercare.models.enums import CaseIntent, FulfillmentState, OfferType, ResolutionAction
 from aftercare.providers.intent import classify_intent
 from aftercare.retrieval.retriever import retrieve_policy_clause
+from aftercare.scoring import abuse_score
 
 
 def _now() -> _dt.datetime:
@@ -26,6 +27,15 @@ def _days_since(ts: _dt.datetime | None) -> int | None:
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=_dt.UTC)
     return (_now() - ts).days
+
+
+def _parse_iso(value: str | None) -> _dt.datetime | None:
+    if not value:
+        return None
+    try:
+        return _dt.datetime.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 # ---- step 1: classify -------------------------------------------------------
@@ -58,10 +68,11 @@ def step_track(ctx: CaseContext) -> OrderState:
         state.last_scan_at = last.scanned_at.isoformat()
         days = _days_since(last.scanned_at)
         state.days_since_last_scan = days
-        delivered = any(t.scan_status.lower() == "delivered" for t in ctx.tracking)
-        if delivered:
+        delivered_ev = next((t for t in ctx.tracking if t.scan_status.lower() == "delivered"), None)
+        if delivered_ev is not None:
             state.fulfillment_state = FulfillmentState.DELIVERED.value
             state.eta_pred = "delivered"
+            state.delivered_at = delivered_ev.scanned_at.isoformat()
         elif days is not None and days >= ctx.settings.lost_parcel_no_scan_days:
             state.fulfillment_state = FulfillmentState.LOST.value
             state.eta_pred = "no movement — likely lost"
@@ -96,8 +107,12 @@ def step_retrieve_policy(ctx: CaseContext, intent: CaseIntent, order_state: Orde
 
     applies = clause.applies_to or {}
     window_days = int(applies.get("window_days", 30))
-    days_since_order = _days_since(ctx.order.placed_at) if ctx.order else None
-    within_window = days_since_order is not None and days_since_order <= window_days
+    # The return/warranty window runs from DELIVERY, not order placement — a slow
+    # transit must not eat the customer's window (policy text says "within N days
+    # of delivery"). Fall back to placed_at only when there's no delivery scan.
+    clock_start = _parse_iso(order_state.delivered_at) or (ctx.order.placed_at if ctx.order else None)
+    days_since_delivery = _days_since(clock_start)
+    within_window = days_since_delivery is not None and days_since_delivery <= window_days
     final_sale = bool(applies.get("final_sale", False))
     item_ok = (
         (item_class is None) or (not applies.get("item_classes")) or (item_class in applies.get("item_classes", []))
@@ -107,7 +122,9 @@ def step_retrieve_policy(ctx: CaseContext, intent: CaseIntent, order_state: Orde
     if final_sale:
         reason_text = f"{clause.clause_ref}: item is final sale — not eligible"
     elif not within_window:
-        reason_text = f"{clause.clause_ref}: outside the {window_days}-day window (ordered {days_since_order}d ago)"
+        reason_text = (
+            f"{clause.clause_ref}: outside the {window_days}-day window (delivered {days_since_delivery}d ago)"
+        )
     elif not item_ok:
         reason_text = f"{clause.clause_ref}: item class not eligible"
     else:
@@ -131,14 +148,27 @@ def step_risk(ctx: CaseContext) -> tuple[RiskAssessment, bool]:
         return RiskAssessment(), False
     flag_count = ctx.settings.abuse_returns_flag_count
     window = ctx.settings.abuse_returns_window_days
-    flagged = c.return_count >= flag_count
-    score = min(0.95, round(c.return_count / (flag_count * 2), 2)) if flag_count else 0.0
+    score = abuse_score(return_count=c.return_count, order_count=c.order_count, flag_count=flag_count)
+    flagged = score >= ctx.settings.abuse_score_threshold
+    return_rate = round(c.return_count / max(c.order_count, 1), 3)
     signals = []
     if flagged:
-        signals.append(f"serial_returner ({c.return_count} returns in {window}d)")
+        signals.append(
+            f"return_abuse (score {score}: {c.return_count} returns / {c.order_count} orders "
+            f"= {int(return_rate * 100)}% return rate, {window}d window)"
+        )
     return (
         RiskAssessment(
-            abuse_score=score, signals=signals, evidence={"return_count": c.return_count, "window_days": window}
+            abuse_score=score,
+            signals=signals,
+            evidence={
+                "return_count": c.return_count,
+                "order_count": c.order_count,
+                "return_rate": return_rate,
+                "flag_count": flag_count,
+                "threshold": ctx.settings.abuse_score_threshold,
+                "window_days": window,
+            },
         ),
         flagged,
     )
@@ -182,6 +212,10 @@ def step_resolve(
         )
 
     if intent == CaseIntent.DAMAGED:
+        # A damaged/defective claim still has to be inside the reporting window
+        # (§3.1: within 30 days of delivery) — a late report goes to a human.
+        if not policy_eval.item_eligible:
+            return _decline(policy_eval, order_state)
         return ResolutionPlan(
             action=ResolutionAction.REPLACE,
             cited_clause_ref=cite,
@@ -226,6 +260,11 @@ def step_resolve(
         return _decline(policy_eval, order_state)
 
     if intent == CaseIntent.CLAIM:
+        # An explicit lost/stolen claim must map to a governing clause (§4.1). If no
+        # eligible clause applies (e.g. final-sale item, or no policy found), a human
+        # decides rather than auto-shipping a replacement.
+        if not policy_eval.item_eligible:
+            return _decline(policy_eval, order_state)
         return ResolutionPlan(
             action=ResolutionAction.CLAIM,
             cited_clause_ref=cite,

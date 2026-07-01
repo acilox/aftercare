@@ -77,6 +77,10 @@ llm = [
     "anthropic>=0.39.0",
     "sentence-transformers>=2.7.0",
 ]
+# Opt-in: expose the resolution engine over the Model Context Protocol.
+mcp = [
+    "mcp>=1.2.0",
+]
 
 [project.scripts]
 aftercare = "aftercare.cli.main:app"

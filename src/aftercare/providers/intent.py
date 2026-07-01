@@ -7,6 +7,8 @@ deliberately mechanical so the demo is reproducible with zero API keys; flipping
 
 from __future__ import annotations
 
+import re
+
 from aftercare.models.enums import CaseIntent
 
 # Ordered: earlier intents win ties (claim/damaged are more specific than return).
@@ -37,11 +39,18 @@ _SIGNALS: list[tuple[CaseIntent, tuple[str, ...]]] = [
 ]
 
 
+def _kw_hit(keyword: str, text: str) -> bool:
+    """Whole-word (phrase) match, so "return" doesn't fire inside "returnable"
+    and "lost" doesn't fire inside "glossy". Boundaries wrap the whole phrase."""
+
+    return re.search(rf"(?<!\w){re.escape(keyword)}(?!\w)", text) is not None
+
+
 def classify_intent(text: str) -> tuple[CaseIntent, float]:
     t = text.lower()
     best: tuple[CaseIntent, int] | None = None
     for intent, keywords in _SIGNALS:
-        hits = sum(1 for k in keywords if k in t)
+        hits = sum(1 for k in keywords if _kw_hit(k, t))
         if hits and (best is None or hits > best[1]):
             best = (intent, hits)
     if best is None:

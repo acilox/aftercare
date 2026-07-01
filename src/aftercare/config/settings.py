@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     lost_parcel_no_scan_days: int = 7
     abuse_returns_window_days: int = 30
     abuse_returns_flag_count: int = 4
+    abuse_score_threshold: float = 0.55  # routing flags an abuser when the continuous score crosses this
 
     # --- Live connectors ---
     shopify_shop: str = "__PLACEHOLDER__"

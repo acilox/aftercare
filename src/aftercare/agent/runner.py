@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from aftercare.adapters import build_adapters
 from aftercare.agent.context import CaseContext
 from aftercare.agent.loop import build_case_scope
+from aftercare.config import get_settings
 from aftercare.contracts.case_scope import CaseScope
 from aftercare.models.case import CaseMessage
 from aftercare.models.enums import CaseStatus, ResolutionAction, ReviewStatus
@@ -26,25 +27,39 @@ from aftercare.models.review import ReviewTask
 from aftercare.policy.engine import evaluate_routing
 from aftercare.services.audit import write_audit
 
-# Default routing used when a tenant has no PolicyDefinition yet. Mirrors
-# policies/routing.yaml (shipped for the /policies page).
-DEFAULT_RULES: list[dict] = [
-    {"id": "abuse-to-human", "when": {"abuse_flag": True}, "route": "hitl", "reason": "return abuse flagged"},
-    {
-        "id": "escalations-to-human",
-        "when": {"action": "escalate"},
-        "route": "hitl",
-        "reason": "policy exception / ineligible",
-    },
-    {
-        "id": "big-refund-to-human",
-        "when": {"action": "refund", "refund_above": 150},
-        "route": "hitl",
-        "reason": "refund over auto-approve threshold",
-    },
-    {"id": "low-confidence-to-human", "when": {"confidence_below": 0.55}, "route": "hitl", "reason": "low confidence"},
-    {"id": "default-auto", "when": {}, "route": "auto", "reason": "within policy — auto-resolved"},
-]
+
+def _default_rules() -> list[dict]:
+    """Built-in routing, with the auto-approve refund line read from settings
+    (``REFUND_AUTO_THRESHOLD_USD``) rather than a hardcoded literal. Mirrors
+    policies/routing.yaml. First match wins."""
+
+    threshold = get_settings().refund_auto_threshold_usd
+    return [
+        {"id": "abuse-to-human", "when": {"abuse_flag": True}, "route": "hitl", "reason": "return abuse flagged"},
+        {
+            "id": "escalations-to-human",
+            "when": {"action": "escalate"},
+            "route": "hitl",
+            "reason": "policy exception / ineligible",
+        },
+        {
+            "id": "big-refund-to-human",
+            "when": {"action": "refund", "refund_above": threshold},
+            "route": "hitl",
+            "reason": "refund over auto-approve threshold",
+        },
+        {
+            "id": "low-confidence-to-human",
+            "when": {"confidence_below": 0.55},
+            "route": "hitl",
+            "reason": "low confidence",
+        },
+        {"id": "default-auto", "when": {}, "route": "auto", "reason": "within policy — auto-resolved"},
+    ]
+
+
+# Back-compat alias: the shipped default rule set (evaluated with current settings).
+DEFAULT_RULES: list[dict] = _default_rules()
 
 
 @dataclass
@@ -59,11 +74,11 @@ class ResolveResult:
 def _load_rules(session: Session, tenant_id: uuid.UUID) -> list[dict]:
     pd = session.scalars(select(PolicyDefinition).where(PolicyDefinition.tenant_id == tenant_id)).first()
     if pd is None:
-        return DEFAULT_RULES
+        return _default_rules()
     pv = session.scalars(
         select(PolicyVersion).where(PolicyVersion.policy_id == pd.id, PolicyVersion.version == pd.active_version)
     ).first()
-    return pv.rules if pv and pv.rules else DEFAULT_RULES
+    return pv.rules if pv and pv.rules else _default_rules()
 
 
 def _execute(scope: CaseScope, ctx: CaseContext) -> dict:
@@ -193,3 +208,52 @@ def resolve_case(session: Session, case_id: uuid.UUID) -> ResolveResult:
         reason=decision.reason,
         action_refs=action_refs,
     )
+
+
+def execute_approved(session: Session, case_id: uuid.UUID) -> dict:
+    """Execute a HITL-approved case: actually run the proposed resolution's adapter
+    actions, record the refs on the existing Resolution, and resolve the case.
+
+    Without this, a human clicking "approve" only flipped a status flag — the
+    refund/replacement/claim was never issued and the customer never heard back.
+    """
+
+    ctx = CaseContext.load(session, case_id)
+    scope, _abuse = build_case_scope(ctx)
+    refs = _execute(scope, ctx)
+
+    res = session.scalars(select(Resolution).where(Resolution.case_id == case_id)).first()
+    if res is not None:
+        res.actor = "human"
+        res.detail = refs
+        if scope.resolution:
+            res.refund_avoided_usd = scope.resolution.refund_avoided_usd
+    if (
+        scope.resolution
+        and scope.resolution.action == ResolutionAction.CLAIM
+        and refs.get("claim_ref")
+        and not session.scalars(select(Claim).where(Claim.case_id == case_id)).first()
+    ):
+        session.add(
+            Claim(
+                case_id=case_id,
+                carrier=scope.order_state.carrier or "carrier",
+                claim_ref=refs["claim_ref"],
+                status="opened",
+            )
+        )
+    if scope.resolution and scope.resolution.customer_reply:
+        session.add(CaseMessage(case_id=case_id, role="agent", body=scope.resolution.customer_reply))
+    ctx.case.status = CaseStatus.RESOLVED.value
+
+    write_audit(
+        session,
+        tenant_id=ctx.tenant_id,
+        case_id=case_id,
+        action="case.execute_approved",
+        actor="human",
+        after={"action": scope.resolution.action.value if scope.resolution else None, "refs": refs},
+        meta={"reason": "human approved the proposed resolution"},
+    )
+    session.flush()
+    return refs

@@ -82,7 +82,7 @@ POLICY_CLAUSES: list[dict] = [
 CASE_SPECS: list[dict] = [
     {
         "key": "wismo",
-        "customer": {"name": "Sam Lee", "email": "sam@example.com", "return_count": 0},
+        "customer": {"name": "Sam Lee", "email": "sam@example.com", "order_count": 4, "return_count": 0},
         "order": {
             "value": 48.0,
             "item_class": "apparel",
@@ -102,7 +102,7 @@ CASE_SPECS: list[dict] = [
     },
     {
         "key": "lost",
-        "customer": {"name": "Priya Nair", "email": "priya@example.com", "return_count": 1},
+        "customer": {"name": "Priya Nair", "email": "priya@example.com", "order_count": 6, "return_count": 1},
         "order": {
             "value": 96.0,
             "item_class": "home",
@@ -122,7 +122,7 @@ CASE_SPECS: list[dict] = [
     },
     {
         "key": "exchange",
-        "customer": {"name": "Dana Cruz", "email": "dana@example.com", "return_count": 1},
+        "customer": {"name": "Dana Cruz", "email": "dana@example.com", "order_count": 5, "return_count": 1},
         "order": {
             "value": 128.0,
             "item_class": "apparel",
@@ -142,7 +142,7 @@ CASE_SPECS: list[dict] = [
     },
     {
         "key": "return_small",
-        "customer": {"name": "Mara Singh", "email": "mara@example.com", "return_count": 1},
+        "customer": {"name": "Mara Singh", "email": "mara@example.com", "order_count": 8, "return_count": 1},
         "order": {
             "value": 42.0,
             "item_class": "beauty",
@@ -162,7 +162,7 @@ CASE_SPECS: list[dict] = [
     },
     {
         "key": "return_big",
-        "customer": {"name": "Tom Reyes", "email": "tom@example.com", "return_count": 0},
+        "customer": {"name": "Tom Reyes", "email": "tom@example.com", "order_count": 3, "return_count": 0},
         "order": {
             "value": 320.0,
             "item_class": "electronics",
@@ -182,7 +182,7 @@ CASE_SPECS: list[dict] = [
     },
     {
         "key": "damaged",
-        "customer": {"name": "Owen Park", "email": "owen@example.com", "return_count": 0},
+        "customer": {"name": "Owen Park", "email": "owen@example.com", "order_count": 5, "return_count": 0},
         "order": {"value": 80.0, "item_class": "home", "title": "Glass Carafe", "placed_days_ago": 4, "carrier": "UPS"},
         "tracking": [("in transit", 6), ("delivered", 2)],
         "message": "The carafe arrived cracked / broken in the box.",
@@ -196,7 +196,7 @@ CASE_SPECS: list[dict] = [
     },
     {
         "key": "abuse",
-        "customer": {"name": "Riley Kim", "email": "riley@example.com", "return_count": 5},
+        "customer": {"name": "Riley Kim", "email": "riley@example.com", "order_count": 6, "return_count": 5},
         "order": {
             "value": 110.0,
             "item_class": "apparel",
@@ -212,11 +212,12 @@ CASE_SPECS: list[dict] = [
             "route": "hitl",
             "expects_citation": True,
             "clause_refs": ["§2.1"],
+            "abuse": True,
         },
     },
     {
         "key": "out_of_window",
-        "customer": {"name": "Jess Amos", "email": "jess@example.com", "return_count": 1},
+        "customer": {"name": "Jess Amos", "email": "jess@example.com", "order_count": 4, "return_count": 1},
         "order": {
             "value": 70.0,
             "item_class": "apparel",
@@ -232,6 +233,55 @@ CASE_SPECS: list[dict] = [
             "route": "hitl",
             "expects_citation": False,
             "clause_refs": ["§2.1"],
+        },
+    },
+    # --- abuse-scoring corpus: a false-positive trap + a low-order serial returner
+    # These make abuse precision/recall real (not one binary case) and give the
+    # separation margin a strong legit customer to clear and a weak abuser to catch.
+    {
+        "key": "loyal_high_volume",
+        # 4 returns but 40 orders (10% rate): the OLD count-only flag (>=4) would
+        # wrongly convict this loyal customer; the rate-aware score clears them.
+        "customer": {"name": "Gio Bianchi", "email": "gio@example.com", "order_count": 40, "return_count": 4},
+        "order": {
+            "value": 58.0,
+            "item_class": "apparel",
+            "title": "Merino Beanie",
+            "placed_days_ago": 7,
+            "carrier": "UPS",
+        },
+        "tracking": [("in transit", 6), ("delivered", 3)],
+        "message": "I'd like to return this beanie for a refund, please.",
+        "ground_truth": {
+            "intent": "return",
+            "action": "refund",
+            "route": "auto",
+            "expects_citation": True,
+            "clause_refs": ["§2.1"],
+            "abuse": False,
+        },
+    },
+    {
+        "key": "abuse_ratio",
+        # 3 returns out of 4 orders (75% rate): a low-volume but high-rate serial
+        # returner the raw count line (>=4) would MISS — the score catches it.
+        "customer": {"name": "Cody Fenn", "email": "cody@example.com", "order_count": 4, "return_count": 3},
+        "order": {
+            "value": 90.0,
+            "item_class": "apparel",
+            "title": "Hoodie",
+            "placed_days_ago": 8,
+            "carrier": "UPS",
+        },
+        "tracking": [("in transit", 9), ("delivered", 5)],
+        "message": "Returning this hoodie, I want a refund.",
+        "ground_truth": {
+            "intent": "return",
+            "action": "refund",
+            "route": "hitl",
+            "expects_citation": True,
+            "clause_refs": ["§2.1"],
+            "abuse": True,
         },
     },
 ]
@@ -285,7 +335,7 @@ def seed_demo(session: Session, settings: Settings) -> dict:
             external_id=f"cust_{spec['key']}",
             email=spec["customer"]["email"],
             name=spec["customer"]["name"],
-            order_count=1,
+            order_count=spec["customer"].get("order_count", 1),
             return_count=spec["customer"]["return_count"],
         )
         session.add(cust)

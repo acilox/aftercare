@@ -53,12 +53,13 @@ def run_eval(session: Session, tenant_slug: str) -> tuple[dict, list[dict]]:
                 "pred_route": decision.route,
                 "pred_cite": scope.resolution.cited_clause_ref if scope.resolution else None,
                 "pred_abuse": abuse_flagged,
+                "pred_abuse_score": scope.risk.abuse_score,
                 "gt_intent": gt["intent"],
                 "gt_action": gt["action"],
                 "gt_route": gt["route"],
                 "gt_expects_citation": gt["expects_citation"],
                 "gt_clause_refs": gt["clause_refs"],
-                "gt_abuse": spec["key"] == "abuse",
+                "gt_abuse": bool(gt.get("abuse", False)),
             }
         )
 
